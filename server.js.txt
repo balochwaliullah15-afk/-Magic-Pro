@@ -1,0 +1,288 @@
+// ============================================
+// ViralFeed AI - 100% FREE Backend
+// Copy-paste this ENTIRE file
+// ============================================
+
+const express = require('express');
+const cors = require('cors');
+const axios = require('axios');
+require('dotenv').config();
+
+const app = express();
+app.use(cors());
+app.use(express.json());
+
+// ============================================
+// YouTube API Helper
+// ============================================
+const YOUTUBE_API = process.env.YOUTUBE_API_KEY;
+const GEMINI_API = process.env.GEMINI_API_KEY;
+const YT_BASE = 'https://www.googleapis.com/youtube/v3';
+
+// ============================================
+// Route 1: Search Viral Videos
+// ============================================
+app.post('/api/search-videos', async (req, res) => {
+  try {
+    const { keyword, maxResults = 20 } = req.body;
+    
+    // Step 1: Search
+    const searchRes = await axios.get(`${YT_BASE}/search`, {
+      params: {
+        part: 'snippet',
+        q: keyword,
+        type: 'video',
+        order: 'viewCount',
+        maxResults,
+        key: YOUTUBE_API
+      }
+    });
+
+    const videoIds = searchRes.data.items.map(v => v.id.videoId).join(',');
+
+    // Step 2: Get Stats
+    const statsRes = await axios.get(`${YT_BASE}/videos`, {
+      params: {
+        part: 'statistics,snippet',
+        id: videoIds,
+        key: YOUTUBE_API
+      }
+    });
+
+    // Step 3: Calculate Metrics
+    const videos = statsRes.data.items.map(video => {
+      const views = parseInt(video.statistics.viewCount || 0);
+      const likes = parseInt(video.statistics.likeCount || 0);
+      const comments = parseInt(video.statistics.commentCount || 0);
+      
+      return {
+        id: video.id,
+        title: video.snippet.title,
+        thumbnail: video.snippet.thumbnails.high.url,
+        channelTitle: video.snippet.channelTitle,
+        views: views.toLocaleString(),
+        likes: likes.toLocaleString(),
+        engagement: ((likes + comments) / views * 100).toFixed(2) + '%',
+        publishedAt: video.snippet.publishedAt
+      };
+    });
+
+    res.json({ success: true, videos });
+
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ============================================
+// Route 2: Get Channel Info
+// ============================================
+app.post('/api/channel-info', async (req, res) => {
+  try {
+    const { channelId } = req.body;
+    
+    const response = await axios.get(`${YT_BASE}/channels`, {
+      params: {
+        part: 'statistics,snippet',
+        id: channelId,
+        key: YOUTUBE_API
+      }
+    });
+
+    const channel = response.data.items[0];
+    
+    res.json({
+      success: true,
+      channel: {
+        name: channel.snippet.title,
+        thumbnail: channel.snippet.thumbnails.high.url,
+        subscribers: parseInt(channel.statistics.subscriberCount).toLocaleString(),
+        totalViews: parseInt(channel.statistics.viewCount).toLocaleString(),
+        videoCount: channel.statistics.videoCount
+      }
+    });
+
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ============================================
+// Route 3: AI Script Generator (FREE GEMINI)
+// ============================================
+app.post('/api/generate-script', async (req, res) => {
+  try {
+    const { topic, tone = 'energetic' } = req.body;
+    
+    const prompt = `Create a viral YouTube video script about: ${topic}
+
+Format:
+[HOOK] - First 5 seconds
+[INTRO] - Introduce the topic (15 seconds)
+[MAIN CONTENT] - Core value (2-3 minutes worth)
+[CALL TO ACTION] - Subscribe reminder
+
+Tone: ${tone}
+Add [B-ROLL: description] suggestions where needed.`;
+
+    const response = await axios.post(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-pro:generateContent?key=${GEMINI_API}`,
+      {
+        contents: [{ parts: [{ text: prompt }] }]
+      }
+    );
+
+    const script = response.data.candidates[0].content.parts[0].text;
+
+    res.json({ success: true, script });
+
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ============================================
+// Route 4: Generate Titles (FREE GEMINI)
+// ============================================
+app.post('/api/generate-titles', async (req, res) => {
+  try {
+    const { topic } = req.body;
+    
+    const prompt = `Generate 10 viral YouTube titles for: ${topic}
+
+Use proven formulas:
+- "How I [achieved X] in [timeframe]"
+- "[Number] Ways to [benefit]"
+- "The Truth About [topic]"
+- "[Do/Don't] [action] Until You Watch This"
+
+Make them clickable, emotional, and curiosity-driven!`;
+
+    const response = await axios.post(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-pro:generateContent?key=${GEMINI_API}`,
+      {
+        contents: [{ parts: [{ text: prompt }] }]
+      }
+    );
+
+    const titles = response.data.candidates[0].content.parts[0].text
+      .split('\n')
+      .filter(t => t.trim().length > 0);
+
+    res.json({ success: true, titles });
+
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ============================================
+// Route 5: Analyze Video SEO
+// ============================================
+app.post('/api/analyze-video', async (req, res) => {
+  try {
+    const { videoId } = req.body;
+    
+    // Get video details
+    const videoRes = await axios.get(`${YT_BASE}/videos`, {
+      params: {
+        part: 'snippet,statistics',
+        id: videoId,
+        key: YOUTUBE_API
+      }
+    });
+
+    const video = videoRes.data.items[0];
+
+    // AI Analysis
+    const analysisPrompt = `Analyze this viral YouTube video:
+
+Title: ${video.snippet.title}
+Description: ${video.snippet.description.substring(0, 500)}
+Views: ${video.statistics.viewCount}
+Likes: ${video.statistics.likeCount}
+
+Provide:
+1. Why is this video viral? (3 key reasons)
+2. Title formula used
+3. SEO keywords found
+4. Thumbnail strategy (guess based on title)
+5. How to replicate its success
+
+Be specific and actionable!`;
+
+    const aiRes = await axios.post(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-pro:generateContent?key=${GEMINI_API}`,
+      {
+        contents: [{ parts: [{ text: analysisPrompt }] }]
+      }
+    );
+
+    const analysis = aiRes.data.candidates[0].content.parts[0].text;
+
+    res.json({
+      success: true,
+      video: {
+        title: video.snippet.title,
+        thumbnail: video.snippet.thumbnails.maxres?.url || video.snippet.thumbnails.high.url,
+        views: parseInt(video.statistics.viewCount).toLocaleString(),
+        likes: parseInt(video.statistics.likeCount).toLocaleString()
+      },
+      analysis
+    });
+
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ============================================
+// Route 6: Search B-Roll (FREE PEXELS)
+// ============================================
+app.post('/api/search-broll', async (req, res) => {
+  try {
+    const { query } = req.body;
+    
+    const response = await axios.get('https://api.pexels.com/videos/search', {
+      headers: { Authorization: process.env.PEXELS_API_KEY },
+      params: { query, per_page: 10 }
+    });
+
+    const videos = response.data.videos.map(v => ({
+      id: v.id,
+      thumbnail: v.image,
+      duration: v.duration,
+      downloadUrl: v.video_files[0].link
+    }));
+
+    res.json({ success: true, videos });
+
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// ============================================
+// Health Check
+// ============================================
+app.get('/', (req, res) => {
+  res.json({ 
+    status: '✅ ViralFeed AI Running',
+    cost: '$0.00 (100% FREE)',
+    endpoints: [
+      'POST /api/search-videos',
+      'POST /api/generate-script',
+      'POST /api/generate-titles',
+      'POST /api/analyze-video',
+      'POST /api/search-broll'
+    ]
+  });
+});
+
+// ============================================
+// Start Server
+// ============================================
+const PORT = process.env.PORT || 5000;
+app.listen(PORT, () => {
+  console.log(`🚀 Server running on port ${PORT}`);
+});
